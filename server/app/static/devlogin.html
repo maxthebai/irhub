@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Test-Anmeldung</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main style="max-width:420px">
+  <div class="card">
+    <h2>Test-Anmeldung</h2>
+    <p class="muted">Nur zum Ausprobieren ohne IServ (DEV_LOGIN=1). Im Schulbetrieb abschalten!</p>
+    <form method="post" action="/login" style="display:flex;flex-direction:column;gap:12px">
+      <label for="u">Benutzername</label>
+      <input id="u" type="text" name="username" value="max" required>
+      <button class="btn primary" type="submit">Anmelden</button>
+    </form>
+  </div>
+</main>
+<footer class="foot"><a href="/impressum">Impressum</a></footer>
+</body>
+</html>

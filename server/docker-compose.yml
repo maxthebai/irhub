@@ -1,0 +1,28 @@
+services:
+  irhub:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${WEB_PORT:-8080}:8080"     # hinter den Reverse-Proxy (HTTPS) hängen
+    volumes:
+      - ./data:/data                       # Datenbank, automatisch erzeugte Geheimnisse
+      - ./mosquitto-data:/mosquitto-data   # Zugangsdatei für Mosquitto (legt der IR-Hub an)
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 10s
+      start_period: 20s
+      retries: 6
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "${MQTT_PUBLIC_PORT:-1883}:1883"    # Blaster verbinden sich hierhin (aus dem Mobil-WLAN)
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto-data:/mosquitto/data
+    depends_on:
+      irhub:
+        condition: service_healthy

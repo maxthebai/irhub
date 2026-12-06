@@ -1,0 +1,10 @@
+# Laufzeitdaten und Geheimnisse – nie einchecken
+.env
+.env.bak.*
+server/data/
+server/mosquitto-data/
+__pycache__/
+*.pyc
+# ESPHome-Build
+firmware/.esphome/
+firmware/secrets.yaml
