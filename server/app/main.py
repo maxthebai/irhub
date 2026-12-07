@@ -332,9 +332,10 @@ async def admin_state(request: Request):
     rooms = db.q("SELECT * FROM rooms ORDER BY name COLLATE NOCASE")
     for r in rooms:
         r["models"] = db.room_model_ids(r["id"])
-    fw = db.one("SELECT version, md5, size, uploaded_at, uploaded_by FROM firmware WHERE id=1")
+    fw = {f["chip"]: dict(f, chip_name=CHIPS.get(f["chip"], f["chip"]))
+          for f in db.q("SELECT chip, version, md5, size, uploaded_at, uploaded_by FROM firmwares")}
     return {"models": db.model_tree(), "rooms": rooms,
-            "blasters": blaster_list(), "firmware": fw,
+            "blasters": blaster_list(), "firmwares": fw, "chips": CHIPS,
             "learn": bridge.learn_status(), "mqtt": bridge.connected, "base_url": CFG["base_url"],
             "blaster_server": CFG["blaster_server"], "prefix": CFG["prefix"], "me": current_user(request)["username"]}
 
@@ -460,6 +461,7 @@ def blaster_list():
             b["ota_state"] = "Zeitüberschreitung"
             db.x("UPDATE blasters SET ota_state=? WHERE id=?", (b["ota_state"], b["id"]))
         b.pop("ota_started", None)
+        b["chip"] = chip_of(b)
         out.append(b)
     return out
 
@@ -546,18 +548,28 @@ async def rename_blaster(name: str, request: Request):
 
 
 # ---------------------------------------------------------------- Firmware-Updates
-def firmware_version(data: bytes):
-    """Prüft, ob die Datei eine IR-Blaster-Firmware für den ESP32-C6 ist, und liest die Version."""
+CHIPS = {"esp32c6": "Beetle ESP32-C6", "esp8266": "IR-Blaster-Platine (ESP8266)"}
+
+
+def chip_of(b):
+    """Chip eines Blasters. Firmware 5 meldete den Chip noch nicht – das waren nur Beetles (ESP32-C6)."""
+    return b.get("chip") or ("esp32c6" if b.get("fw") else None)
+
+
+def firmware_info(data: bytes):
+    """Prüft, ob die Datei eine IR-Blaster-Firmware ist, und liest Version und Chip."""
     if len(data) < 100_000 or data[0] != 0xE9:
-        raise HTTPException(400, "Keine Firmware-Datei. Bitte „firmware.ota.bin“ wählen (nicht factory.bin).")
-    if struct.unpack("<H", data[12:14])[0] != 0x0D:
-        raise HTTPException(400, "Diese Firmware ist nicht für den ESP32-C6")
-    if struct.unpack("<I", data[32:36])[0] != 0xABCD5432:
-        raise HTTPException(400, "Das ist eine Datei für USB (factory.bin). Für Updates „firmware.ota.bin“ wählen.")
-    m = re.search(rb"IRBFW:(\d{1,4}(?:\.\d{1,4}){0,2}):esp32c6;", data)
+        raise HTTPException(400, "Keine Firmware-Datei. Bitte die Update-Datei (…ota.bin) wählen.")
+    m = re.search(rb"IRBFW:(\d{1,4}(?:\.\d{1,4}){0,2}):(esp32c6|esp8266);", data)
     if not m:
         raise HTTPException(400, "Das ist keine IR-Blaster-Firmware (Version 5 oder neuer nötig)")
-    return m.group(1).decode()
+    version, chip = m.group(1).decode(), m.group(2).decode()
+    if chip == "esp32c6":
+        if struct.unpack("<H", data[12:14])[0] != 0x0D:
+            raise HTTPException(400, "Diese Firmware ist nicht für den ESP32-C6")
+        if struct.unpack("<I", data[32:36])[0] != 0xABCD5432:
+            raise HTTPException(400, "Das ist eine Datei für USB (factory.bin). Für Updates „firmware.ota.bin“ wählen.")
+    return version, chip
 
 
 @app.post("/api/admin/firmware")
@@ -566,35 +578,33 @@ async def upload_firmware(request: Request):
     data = await request.body()
     if len(data) > 4_000_000:
         raise HTTPException(413, "Datei zu groß")
-    version = firmware_version(data)
+    version, chip = firmware_info(data)
     token = secrets.token_urlsafe(16)
     md5 = hashlib.md5(data).hexdigest()  # noqa: S324 – Prüfsumme, die ESPHome beim Update verlangt
-    for old in FW_DIR.glob("*.bin"):
-        old.unlink()
+    old = db.one("SELECT token FROM firmwares WHERE chip=?", (chip,))
     tmp = FW_DIR / (token + ".tmp")
     tmp.write_bytes(data)
     tmp.replace(FW_DIR / (token + ".bin"))
-    db.x("INSERT INTO firmware(id,version,md5,size,token,uploaded_at,uploaded_by) VALUES(1,?,?,?,?,?,?) "
-         "ON CONFLICT(id) DO UPDATE SET version=excluded.version, md5=excluded.md5, size=excluded.size, "
+    db.x("INSERT INTO firmwares(chip,version,md5,size,token,uploaded_at,uploaded_by) VALUES(?,?,?,?,?,?,?) "
+         "ON CONFLICT(chip) DO UPDATE SET version=excluded.version, md5=excluded.md5, size=excluded.size, "
          "token=excluded.token, uploaded_at=excluded.uploaded_at, uploaded_by=excluded.uploaded_by",
-         (version, md5, len(data), token, now(), u["username"]))
-    db.log(u["username"], None, f"Firmware {version} hochgeladen ({len(data) // 1024} KB)")
-    return {"version": version, "md5": md5, "size": len(data)}
+         (chip, version, md5, len(data), token, now(), u["username"]))
+    if old:
+        (FW_DIR / (old["token"] + ".bin")).unlink(missing_ok=True)
+    db.log(u["username"], None, f"Firmware {version} für {CHIPS[chip]} hochgeladen ({len(data) // 1024} KB)")
+    return {"version": version, "chip": chip, "chip_name": CHIPS[chip], "md5": md5, "size": len(data)}
 
 
 @app.get("/fw/{token}.bin")
 async def download_firmware(token: str):
     # Ohne Anmeldung (der Blaster kann sich nicht anmelden); die Adresse ist zufällig und wechselt bei jedem Upload
-    fw = db.one("SELECT token FROM firmware WHERE id=1")
-    if not fw or not hmac.compare_digest(token.encode(), fw["token"].encode()):
-        raise HTTPException(404)
-    return FileResponse(FW_DIR / (fw["token"] + ".bin"), media_type="application/octet-stream")
+    for fw in db.q("SELECT token FROM firmwares"):
+        if hmac.compare_digest(token.encode(), fw["token"].encode()):
+            return FileResponse(FW_DIR / (fw["token"] + ".bin"), media_type="application/octet-stream")
+    raise HTTPException(404)
 
 
 def start_update(name):
-    fw = db.one("SELECT * FROM firmware WHERE id=1")
-    if not fw:
-        raise HTTPException(409, "Zuerst eine Firmware-Datei hochladen")
     b = db.one("SELECT * FROM blasters WHERE id=?", (name,))
     if not b:
         raise HTTPException(404, "Blaster nicht gefunden")
@@ -602,6 +612,10 @@ def start_update(name):
         raise HTTPException(409, f"{name} ist offline")
     if not (b["fw"] or "").isdigit():
         raise HTTPException(409, f"{name} hat Firmware 4 oder älter – einmal von Hand über seine Seite aktualisieren")
+    chip = chip_of(b)
+    fw = db.one("SELECT * FROM firmwares WHERE chip=?", (chip,))
+    if not fw:
+        raise HTTPException(409, f"Keine Firmware für {CHIPS.get(chip, chip)} hochgeladen")
     if not bridge.ota(name, fw["md5"], f"{CFG['firmware_base']}/fw/{fw['token']}.bin"):
         raise HTTPException(503, "Server ist nicht mit MQTT verbunden")
     db.x("UPDATE blasters SET ota_state='gesendet', ota_target=?, ota_started=? WHERE id=?",
@@ -620,12 +634,13 @@ async def update_blaster(name: str, request: Request):
 @app.post("/api/admin/firmware/update-all")
 async def update_all(request: Request):
     u = current_user(request, admin=True)
-    fw = db.one("SELECT version FROM firmware WHERE id=1")
-    if not fw:
+    latest = {f["chip"]: f["version"] for f in db.q("SELECT chip, version FROM firmwares")}
+    if not latest:
         raise HTTPException(409, "Zuerst eine Firmware-Datei hochladen")
     started, skipped = [], []
-    for b in db.q("SELECT id, fw, online FROM blasters ORDER BY id"):
-        if b["fw"] == fw["version"]:
+    for b in db.q("SELECT * FROM blasters ORDER BY id"):
+        chip = chip_of(b)
+        if chip not in latest or b["fw"] == latest[chip]:
             continue
         try:
             start_update(b["id"])
@@ -633,7 +648,7 @@ async def update_all(request: Request):
         except HTTPException as e:
             skipped.append({"name": b["id"], "why": e.detail})
     if started:
-        db.log(u["username"], None, f"Firmware-Update {fw['version']} gestartet für {len(started)} Blaster")
+        db.log(u["username"], None, f"Firmware-Update gestartet für {len(started)} Blaster")
     return {"started": started, "skipped": skipped}
 
 

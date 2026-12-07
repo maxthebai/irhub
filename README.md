@@ -2,7 +2,8 @@
 
 Zentrale IR-Fernbedienungen für die Klassenräume am Robert-Bosch-Gymnasium Langenau.
 Statt einer Fernbedienung pro Beamer oder digitaler Tafel steuern Lehrkräfte die Geräte über eine Webseite.
-In jedem Raum sitzt ein kleiner IR-Blaster (DFRobot Beetle ESP32-C6), der die Befehle als Infrarot-Signal sendet.
+In jedem Raum sitzt ein kleiner IR-Blaster, der die Befehle als Infrarot-Signal sendet: entweder die eigene
+Platine der Maker AG (ESP-12F/ESP8266, USB-C, 3 IR-LEDs) oder ein DFRobot Beetle ESP32-C6 als Testaufbau.
 
 ```
 Lehrkraft (Handy/Tablet) ──HTTPS──► IR-Hub (Docker)  ◄──MQTT──  IR-Blaster (je Raum, im WLAN)
@@ -35,13 +36,18 @@ Reverse-Proxy.
 
 ## Blaster einrichten
 
-1. `firmware/bin/ir-beetle-v5.factory.bin` per USB über [web.esphome.io](https://web.esphome.io) flashen und
+| Hardware | Datei für USB (web.esphome.io) | Datei für Updates im IR-Hub |
+|---|---|---|
+| Eigene Platine (ESP-12F / ESP8266) | `firmware/bin/ir-blaster-esp8266-v6.bin` | dieselbe Datei |
+| Beetle ESP32-C6 | `firmware/bin/ir-beetle-v6.factory.bin` | `firmware/bin/ir-beetle-v6.ota.bin` |
+
+1. Die passende Datei per USB über [web.esphome.io](https://web.esphome.io) (Chrome oder Edge) flashen und
    dabei das WLAN eintragen.
 2. Am Blaster die **BOOT-Taste** drücken und seine Seite öffnen. Dort erscheint ein QR-Code.
 3. Im IR-Hub unter **Verwaltung → Blaster → QR-Code scannen**. Der Blaster wird automatisch gekoppelt.
 
-Danach gehen Firmware-Updates (`firmware/bin/firmware-v5.ota.bin` hochladen) und das Umbenennen direkt
-aus der Verwaltung.
+Danach gehen Firmware-Updates und das Umbenennen direkt aus der Verwaltung. Der IR-Hub erkennt selbst,
+für welchen Chip eine hochgeladene Datei ist, und schickt jedem Blaster nur die passende.
 
 ## Inhalt
 
@@ -49,10 +55,10 @@ aus der Verwaltung.
 |---|---|
 | `install.sh` | Installer und Updater |
 | `server/` | IR-Hub (FastAPI, SQLite, Mosquitto, Docker Compose) – ausführliche Anleitung in [`server/README.md`](server/README.md) |
-| `firmware/` | ESPHome-Konfiguration und Komponente der Blaster, fertige Dateien in `firmware/bin/` |
+| `firmware/` | ESPHome-Konfigurationen (`ir-blaster-8266.yaml` für die Platine, `ir-beetle.yaml` für den Beetle), gemeinsame Komponente, fertige Dateien in `firmware/bin/` |
 
 Eigene Firmware bauen: `IRB_FW_VERSION` in `firmware/components/ir_remote_ui/ir_remote_ui.h` hochzählen,
-dann `esphome compile firmware/ir-beetle.yaml`.
+dann `esphome compile firmware/ir-blaster-8266.yaml` bzw. `firmware/ir-beetle.yaml`.
 
 ## Impressum
 

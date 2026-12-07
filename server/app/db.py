@@ -46,6 +46,16 @@ CREATE TABLE IF NOT EXISTS firmware (
   uploaded_at TEXT,
   uploaded_by TEXT
 );
+-- aktuelle Firmware je Chip-Typ (ab Version 5.1: Beetle ESP32-C6 und eigene Platine mit ESP8266)
+CREATE TABLE IF NOT EXISTS firmwares (
+  chip TEXT PRIMARY KEY,                   -- esp32c6 | esp8266
+  version TEXT NOT NULL,
+  md5 TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  uploaded_at TEXT,
+  uploaded_by TEXT
+);
 CREATE TABLE IF NOT EXISTS users (
   username TEXT PRIMARY KEY,
   name TEXT,
@@ -77,9 +87,13 @@ class DB:
             # Spalten, die in Version 5 dazukamen
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(blasters)")}
             for col, typ in (("fw", "TEXT"), ("ip", "TEXT"), ("rssi", "INTEGER"), ("ota_state", "TEXT"),
-                             ("ota_target", "TEXT"), ("ota_started", "REAL")):
+                             ("ota_target", "TEXT"), ("ota_started", "REAL"), ("chip", "TEXT")):
                 if col not in cols:
                     self.conn.execute(f"ALTER TABLE blasters ADD COLUMN {col} {typ}")
+            # Firmware aus Version 5 (nur ESP32-C6) übernehmen
+            self.conn.execute("INSERT OR IGNORE INTO firmwares(chip,version,md5,size,token,uploaded_at,uploaded_by) "
+                              "SELECT 'esp32c6',version,md5,size,token,uploaded_at,uploaded_by FROM firmware")
+            self.conn.execute("DELETE FROM firmware")
             self.conn.commit()
 
     def q(self, sql, args=()):

@@ -115,6 +115,7 @@ class Bridge:
         ip = str(d.get("ip", ""))[:45]
         rssi = d.get("rssi") if isinstance(d.get("rssi"), int) else None
         ota = str(d.get("ota", ""))[:20]
+        chip = d.get("chip") if d.get("chip") in ("esp32c6", "esp8266") else ("esp32c6" if fw else None)
         row = self.db.one("SELECT ota_state, ota_target FROM blasters WHERE id=?", (blaster,))
         if not row:
             return
@@ -126,8 +127,8 @@ class Bridge:
                 state = "Fehler"
             elif fw and fw == row["ota_target"]:
                 state = "fertig"
-        self.db.x("UPDATE blasters SET fw=?, ip=?, rssi=?, ota_state=? WHERE id=?",
-                  (fw or None, ip or None, rssi, state, blaster))
+        self.db.x("UPDATE blasters SET fw=?, ip=?, rssi=?, ota_state=?, chip=COALESCE(?, chip) WHERE id=?",
+                  (fw or None, ip or None, rssi, state, chip, blaster))
 
     def _learned(self, blaster, payload):
         with self.lock:

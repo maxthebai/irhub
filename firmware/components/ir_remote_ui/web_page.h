@@ -1,7 +1,15 @@
 #pragma once
-// Web-Oberfläche der IR-Fernbedienung (wird direkt vom Beetle ausgeliefert, kein Internet nötig)
+// Web-Oberfläche der IR-Fernbedienung (wird direkt vom Blaster ausgeliefert, kein Internet nötig)
+#ifdef USE_ESP8266
+#include <pgmspace.h>
+#define IRUI_PROGMEM PROGMEM
+#else
+#define IRUI_PROGMEM
+#endif
+
 namespace esphome::ir_remote_ui {
-static const char INDEX_HTML[] = R"HTML(<!doctype html>
+// Auf dem ESP8266 bleibt die Seite im Flash (PROGMEM), sonst wäre der RAM voll
+static const char INDEX_HTML[] IRUI_PROGMEM = R"HTML(<!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8">
@@ -98,7 +106,7 @@ details input[type=text],details input[type=password]{min-height:44px;border-rad
     </form>
   </details>
   <details>
-    <summary>Firmware-Update (installiert: Version 5)</summary>
+    <summary>Firmware-Update (installiert: Version <span id="fwVer">–</span>)</summary>
     <form method="POST" action="/update" enctype="multipart/form-data">
       <label for="fw">Datei „firmware.ota.bin“ auswählen:</label>
       <input id="fw" type="file" name="update" accept=".bin" required>
@@ -148,7 +156,7 @@ function renderLocked(j){
       el("p",{},"Zum Einrichten oder Testen die BOOT-Taste am Blaster kurz drücken. Die LED blinkt dann 10 Minuten lang, solange ist diese Seite freigeschaltet."))));
   setStatus(j.connected?"Server verbunden":"Gesperrt");
 }
-function apply(j){if(j&&j.locked){renderLocked(j);return;}if(S.locked){S.locked=false;$("editBtn").hidden=false;document.querySelectorAll("details").forEach(d=>d.hidden=false);loadSrv();}if(!j||!j.devices)return;S.data=j;if(!j.devices.find(d=>d.id===S.dev))S.dev=j.devices.length?j.devices[0].id:0;render();setStatus(j.msg);}
+function apply(j){if(j&&j.fw)$("fwVer").textContent=j.fw;if(j&&j.locked){renderLocked(j);return;}if(S.locked){S.locked=false;$("editBtn").hidden=false;document.querySelectorAll("details").forEach(d=>d.hidden=false);loadSrv();}if(!j||!j.devices)return;S.data=j;if(!j.devices.find(d=>d.id===S.dev))S.dev=j.devices.length?j.devices[0].id:0;render();setStatus(j.msg);}
 async function act(path,params){try{apply(await api(path,params));}catch(e){setStatus(e.message,"Fehler:");}}
 
 function render(){
@@ -242,7 +250,7 @@ async function pollLearn(b){
 $("learnCancel").addEventListener("click",()=>{if(S.learning){S.learning=0;act("learn/cancel");}$("learnOv").classList.remove("show");});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("learnOv").classList.contains("show"))$("learnCancel").click();});
 
-async function refresh(){if(S.learning)return;try{const j=await api("state");if(j.locked||S.locked||!S.loaded||JSON.stringify(j.devices)!==JSON.stringify(S.data.devices)){S.loaded=true;apply(j);}else setStatus(j.msg+(j.setup_left?" · Einrichtung noch "+Math.ceil(j.setup_left/60)+" min":""));}catch(e){setStatus("Keine Verbindung zum Beetle","Hinweis:");}}
+async function refresh(){if(S.learning)return;try{const j=await api("state");if(j.locked||S.locked||!S.loaded||JSON.stringify(j.devices)!==JSON.stringify(S.data.devices)){S.loaded=true;apply(j);}else setStatus(j.msg+(j.setup_left?" · Einrichtung noch "+Math.ceil(j.setup_left/60)+" min":""));}catch(e){setStatus("Keine Verbindung zum Blaster","Hinweis:");}}
 function showPair(code){
   const box=$("pairBox");if(!code){box.hidden=true;return;}
   if(S.pair===code){box.hidden=false;return;}
@@ -250,7 +258,7 @@ function showPair(code){
   $("pairQr").innerHTML=q.createSvgTag({cellSize:6,margin:2,scalable:true});$("pairText").textContent=code;box.hidden=false;
 }
 async function loadSrv(){if(S.locked)return;try{const c=await api("config");$("srvState").textContent="Dieser Blaster heißt „"+c.name+"“"+(c.ip?" ("+c.ip+")":"")+". "+(c.broker?("Server: "+c.broker+" – "+(c.connected?"verbunden":"nicht verbunden")):"Noch kein Server eingetragen.");if(document.activeElement!==$("srvHost"))$("srvHost").value=c.broker;showPair(c.pair);if(!c.connected&&!S.opened){S.opened=true;$("srvBox").open=true;}}catch(e){}}
-$("srvForm").addEventListener("submit",async e=>{e.preventDefault();try{await api("config/set",{broker:$("srvHost").value.trim(),password:$("srvPw").value});$("srvPw").value="";setStatus("Gespeichert – der Beetle startet neu und verbindet sich mit dem Server.");}catch(err){setStatus(err.message,"Fehler:");}});
+$("srvForm").addEventListener("submit",async e=>{e.preventDefault();try{await api("config/set",{broker:$("srvHost").value.trim(),password:$("srvPw").value});$("srvPw").value="";setStatus("Gespeichert – der Blaster startet neu und verbindet sich mit dem Server.");}catch(err){setStatus(err.message,"Fehler:");}});
 refresh();loadSrv();setInterval(refresh,3000);setInterval(loadSrv,5000);
 </script>
 </body>

@@ -12,7 +12,7 @@
 #  Fernbedienung:  http://irb-xxxxxx.local  (oder IP des Geräts)
 #  Einrichten: BOOT-Taste drücken (LED blinkt, 10 min), dann unter "Zentraler Server" eintragen
 #  Updates:   aus dem IR-Hub (Verwaltung → Blaster) oder BOOT drücken und auf der Seite "Firmware-Update"
-#  Firmware-Version 5
+#  Firmware-Version 6
 # =====================================================================
 
 substitutions:

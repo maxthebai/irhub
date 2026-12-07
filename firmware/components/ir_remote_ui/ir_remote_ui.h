@@ -1,12 +1,12 @@
 #pragma once
 
 #include <deque>
-#include <mutex>
 #include <string>
 #include <vector>
 
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/remote_base/remote_base.h"
 #include "esphome/components/remote_receiver/remote_receiver.h"
 #include "esphome/components/remote_transmitter/remote_transmitter.h"
@@ -21,8 +21,13 @@ static const size_t MAX_DEVICES = 24;
 static const size_t MAX_BUTTONS = 160;
 static const size_t MAX_PULSES = 500;
 static const size_t MAX_NAME = 32;
-// Firmware-Version; der IR-Hub liest sie aus der .bin-Datei (Markierung "IRBFW:<version>:esp32c6;")
-#define IRB_FW_VERSION "5"
+// Firmware-Version; der IR-Hub liest sie aus der .bin-Datei (Markierung "IRBFW:<version>:<chip>;")
+#define IRB_FW_VERSION "6"
+#ifdef USE_ESP8266
+#define IRB_CHIP "esp8266"
+#else
+#define IRB_CHIP "esp32c6"
+#endif
 
 // Wird ausgelöst, wenn der IR-Hub ein Update schickt (url, md5) – in der YAML an ota.http_request.flash gebunden
 class OtaRequestTrigger final : public Trigger<std::string, std::string> {};
@@ -109,7 +114,7 @@ class IrRemoteUi : public Component, public AsyncWebHandler, public remote_base:
   remote_receiver::RemoteReceiverComponent *rx_{nullptr};
   uint32_t carrier_{38000};
 
-  std::mutex mutex_;
+  Mutex mutex_;
   std::vector<IrDevice> devices_;
   std::vector<IrButton> buttons_;
   uint16_t next_id_{1};

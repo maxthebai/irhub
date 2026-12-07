@@ -4,6 +4,7 @@ import esphome.config_validation as cv
 from esphome.components import remote_base, remote_receiver, remote_transmitter, web_server_base
 from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
+from esphome.core import CORE
 
 AUTO_LOAD = ["web_server_base"]
 DEPENDENCIES = ["network", "remote_transmitter", "remote_receiver"]
@@ -34,6 +35,9 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config):
+    if CORE.is_esp8266:
+        # Einstellungen und angelernte Tasten liegen auf dem ESP8266 im LittleFS
+        cg.add_library("LittleFS", None)
     var = cg.new_Pvariable(config[CONF_ID])
     # Umbenannter Blaster: Namen sofort setzen, bevor WLAN/mDNS/MQTT starten
     cg.add(var.apply_saved_name())

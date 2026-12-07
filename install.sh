@@ -315,7 +315,7 @@ EOF
 
 ${B}Noch zu tun${N}
   · Port ${MQTT_PORT:-$(env_get "$ENVF" MQTT_PUBLIC_PORT)} (MQTT) und ${WEB_PORT} (Firmware-Downloads) müssen aus dem Blaster-WLAN erreichbar sein.
-  · Blaster-Firmware (factory.bin für USB, ota.bin für Updates) liegt in ${DIR}/firmware
+  · Blaster-Firmware (eigene Platine: ir-blaster-esp8266-*.bin, Beetle: ir-beetle-*.bin) liegt in ${DIR}/firmware
     und unter https://github.com/${REPO}/tree/${BRANCH}/firmware/bin
   · Impressum anpassen: eigene Datei als ${DIR}/data/impressum.html ablegen.
 

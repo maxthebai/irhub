@@ -1,7 +1,7 @@
 # IR-Hub – zentrale IR-Fernbedienungen für alle Räume (Pilot)
 
 Ein kleiner Server mit Datenbank, Raum-Dashboards und IServ-Anmeldung. Die IR-Blaster
-(Beetle ESP32-C6 mit Firmware Version 5) verbinden sich über das RBG-Mobil-WLAN per MQTT.
+(eigene Platine mit ESP8266 oder Beetle ESP32-C6, Firmware ab Version 5) verbinden sich über das RBG-Mobil-WLAN per MQTT.
 
 ```
 Lehrkraft (Handy/Tablet) ──HTTPS──► IR-Hub (Docker)  ◄──MQTT 1883──  Blaster irb-xxxxxx (je Raum)
@@ -74,7 +74,8 @@ unter der die Blaster den Server dort erreichen.
 
 ## 4. Blaster einrichten (pro Raum)
 
-1. `firmware/bin/ir-beetle-v5.factory.bin` per USB über web.esphome.io flashen – dieselbe Datei für alle Räume.
+1. Per USB über web.esphome.io flashen – dieselbe Datei für alle Räume: `firmware/bin/ir-blaster-esp8266-v6.bin`
+   (eigene Platine) bzw. `firmware/bin/ir-beetle-v6.factory.bin` (Beetle).
    Direkt danach fragt die Seite nach dem WLAN: RBG-Mobil-WLAN eintragen.
 2. **BOOT-Taste am Blaster kurz drücken** (LED blinkt) und seine Seite öffnen (`http://irb-xxxxxx.local` oder IP).
    Unter **„Zentraler Server“** zeigt er einen QR-Code.
@@ -87,17 +88,18 @@ unter der die Blaster den Server dort erreichen.
 startet neu und heißt dann auch im Netzwerk so (`http://raum-204.local`, Hostname im WLAN). Raum-Zuordnung bleibt.
 
 Bereits laufende Beetles (Version 2–4) einmal über ihre Seite unten bei „Firmware-Update“ mit
-`firmware-v5.ota.bin` aktualisieren (bei Version 4 vorher BOOT drücken). WLAN, angelernte Tasten und Kopplung bleiben erhalten.
+`ir-beetle-v6.ota.bin` aktualisieren (bei Version 4 vorher BOOT drücken). WLAN, angelernte Tasten und Kopplung bleiben erhalten.
 
 ## Firmware-Updates aus der Verwaltung
 
-**Verwaltung → Blaster → Firmware-Updates:** `firmware.ota.bin` hochladen. Der IR-Hub prüft, ob es wirklich eine
-IR-Blaster-Firmware für den ESP32-C6 ist, und zeigt die Version. Dann **Alle aktualisieren** oder einzeln
+**Verwaltung → Blaster → Firmware-Updates:** Update-Datei hochladen (`ir-blaster-esp8266-v6.bin` bzw.
+`ir-beetle-v6.ota.bin`). Der IR-Hub prüft, ob es wirklich eine IR-Blaster-Firmware ist, erkennt den Chip und hält
+je Chip die neueste Datei bereit. Jeder Blaster bekommt nur die Firmware für seinen Chip. Dann **Alle aktualisieren** oder einzeln
 **Aktualisieren**. Die Blaster laden die Datei vom IR-Hub (`FIRMWARE_BASE_URL`, Standard `BASE_URL`) und schreiben sie nur,
 wenn die MD5-Prüfsumme aus dem MQTT-Kanal stimmt. Die Liste zeigt Version, Fortschritt, IP und WLAN-Signal jedes Blasters.
 
 Eigene Firmware bauen: `IRB_FW_VERSION` in `components/ir_remote_ui/ir_remote_ui.h` hochzählen, dann
-`esphome compile ir-beetle.yaml` → `.esphome/build/irb/build/firmware.ota.bin`.
+`esphome compile ir-blaster-8266.yaml` (eigene Platine) bzw. `esphome compile ir-beetle.yaml` (Beetle).
 
 ## 5. Codes anlernen
 

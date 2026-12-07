@@ -390,19 +390,20 @@ async function uploadFirmware(file) {
     const r = await fetch("/api/admin/firmware", { method: "POST", headers: { "X-Irhub": "1", "Content-Type": "application/octet-stream" }, body: file });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.detail || ("Fehler " + r.status));
-    status("Firmware " + j.version + " bereit. Jetzt die Blaster aktualisieren.");
+    status("Firmware " + j.version + " für " + j.chip_name + " bereit. Jetzt die Blaster aktualisieren.");
     await route(true);
   } catch (e) { status(e.message, true); }
 }
 
 const OTA_LABEL = { "gesendet": "Update angefordert …", "läuft": "Update läuft …", "fertig": "aktualisiert", "Fehler": "Update fehlgeschlagen", "Zeitüberschreitung": "keine Rückmeldung" };
 function fwCell(b, A) {
-  const latest = A.firmware && A.firmware.version;
+  const f = b.chip && A.firmwares[b.chip];
+  const latest = f && f.version;
   const v = b.fw ? "Version " + b.fw : (b.online ? "Version 4 oder älter" : "unbekannt");
   const old = latest && b.fw !== latest;
   const ota = b.ota_state && OTA_LABEL[b.ota_state];
   const cls = { "fertig": "ok", "Fehler": "bad", "Zeitüberschreitung": "bad" }[b.ota_state] || "warn";
-  return el("div", {}, el("span", {}, v), old && !ota ? el("span", { class: "badge warn", style: "margin-left:6px" }, "veraltet") : null,
+  return el("div", {}, el("span", {}, v), b.chip ? el("div", { class: "muted", style: "font-size:12px" }, A.chips[b.chip] || b.chip) : null, old && !ota ? el("span", { class: "badge warn", style: "margin-left:6px" }, "veraltet") : null,
     ota ? el("div", {}, el("span", { class: "badge " + cls }, ota)) : null);
 }
 function signal(rssi) {
@@ -439,29 +440,33 @@ function adminBlasters(A) {
     el("details", { style: "margin-top:12px" }, el("summary", { class: "muted" }, "Ohne QR-Code (Firmware 4 oder Kamera geht nicht)"),
       el("div", { class: "row", style: "margin-top:10px" }, name, el("button", { class: "btn", on: { click: add } }, "Zugang erzeugen")))));
 
-  // Firmware
-  const fw = A.firmware;
+  // Firmware (je Chip-Typ eine aktuelle Datei)
+  const fws = A.firmwares || {};
   const file = el("input", { type: "file", accept: ".bin", style: "display:none", "aria-label": "Firmware-Datei" });
   file.addEventListener("change", () => { const f = file.files[0]; if (f) uploadFirmware(f); file.value = ""; });
-  const outdated = fw ? A.blasters.filter(b => b.fw !== fw.version) : [];
-  const ready = outdated.filter(b => b.online && b.fw);
+  const isOld = b => b.chip && fws[b.chip] && b.fw !== fws[b.chip].version;
+  const ready = A.blasters.filter(b => isOld(b) && b.online && b.fw);
+  const fwRows = Object.keys(fws).sort().map(c => el("p", { style: "margin:4px 0" },
+    el("b", {}, fws[c].chip_name + ": Version " + fws[c].version),
+    el("span", { class: "muted" }, " · " + Math.round(fws[c].size / 1024) + " KB · " + fws[c].uploaded_at + " von " + fws[c].uploaded_by)));
   box.append(el("div", { class: "card" }, el("h2", {}, "Firmware-Updates"),
-    fw ? el("p", { style: "margin-top:0" }, "Bereit: ", el("b", {}, "Version " + fw.version), el("span", { class: "muted" }, " · " + Math.round(fw.size / 1024) + " KB · hochgeladen " + fw.uploaded_at + " von " + fw.uploaded_by))
-       : el("p", { class: "muted", style: "margin-top:0" }, "Noch keine Firmware hochgeladen. Datei „firmware.ota.bin“ (ab Version 5) wählen."),
+    fwRows.length ? el("div", { style: "margin-bottom:10px" }, ...fwRows)
+      : el("p", { class: "muted", style: "margin-top:0" }, "Noch keine Firmware hochgeladen. Update-Datei (…ota.bin, ab Version 5) wählen."),
+    el("p", { class: "muted", style: "margin-top:0" }, "Der IR-Hub erkennt selbst, für welchen Blaster-Typ eine Datei ist, und schickt jedem nur die passende."),
     el("div", { class: "row" },
-      el("label", { class: "btn" }, fw ? "Neue Datei hochladen …" : "Firmware hochladen …", file),
-      fw ? el("button", { class: "btn primary", disabled: !ready.length, on: { click: async () => {
-        if (!confirm(ready.length + " Blaster auf Version " + fw.version + " aktualisieren? Sie sind dabei ca. 1 Minute nicht erreichbar.")) return;
+      el("label", { class: "btn" }, "Firmware hochladen …", file),
+      fwRows.length ? el("button", { class: "btn primary", disabled: !ready.length, on: { click: async () => {
+        if (!confirm(ready.length + " Blaster aktualisieren? Sie sind dabei ca. 1 Minute nicht erreichbar.")) return;
         try { const r = await api("admin/firmware/update-all", "POST", {}); status(r.started.length + " Updates gestartet" + (r.skipped.length ? ", " + r.skipped.length + " übersprungen (offline oder Firmware 4)" : "")); await route(true); }
         catch (e) { status(e.message, true); } } } }, ready.length ? "Alle aktualisieren (" + ready.length + ")" : "Alle aktuell") : null),
-    outdated.some(b => !b.fw) ? el("p", { class: "muted" }, "Blaster mit Firmware 4 einmal von Hand über ihre Seite aktualisieren, danach geht es von hier aus.") : null));
+    A.blasters.some(b => b.online && !b.fw) ? el("p", { class: "muted" }, "Blaster mit Firmware 4 einmal von Hand über ihre Seite aktualisieren, danach geht es von hier aus.") : null));
 
   // Liste
   const room = {}; for (const r of A.rooms) if (r.blaster) room[r.blaster] = r.name;
   const tb = el("tbody");
   for (const b of A.blasters) {
     const busy = b.ota_state === "gesendet" || b.ota_state === "läuft";
-    const canUpdate = fw && b.online && b.fw && b.fw !== fw.version && !busy;
+    const canUpdate = isOld(b) && b.online && b.fw && !busy;
     tb.append(el("tr", {},
       el("td", {}, el("span", { class: "row" }, el("i", { class: "dot" + (b.online ? " on" : ""), "aria-hidden": "true" }), b.online ? "online" : "offline")),
       el("td", {}, el("code", {}, b.id), el("div", {}, b.ip ? el("span", { class: "muted" }, b.ip + " ") : null, signal(b.rssi))),

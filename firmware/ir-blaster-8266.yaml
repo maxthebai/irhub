@@ -1,0 +1,144 @@
+# =====================================================================
+#  IR-Blaster – eigene Platine "ir_blaster" (ESP-12F / ESP8266, CH340C, USB-C)
+#
+#  Belegung laut Platine:
+#    GPIO14  -> IR_TX: Gate von Q3 (IRLML6344), schaltet D1–D3 (IR333, je 33 Ω an 5 V)
+#    GPIO5   <- IR_RX: U4 TSOP38238 OUT
+#    GPIO0      BOOT-Taste SW2 (auch zum Flashen)
+#    GPIO2      blaue LED auf dem ESP-12F (aktiv LOW)
+#
+#  Fernbedienung:  http://irb-xxxxxx.local  (oder IP des Geräts)
+#  Einrichten: BOOT-Taste drücken (LED blinkt, 10 min), dann unter "Zentraler Server" eintragen
+#  Updates:   aus dem IR-Hub (Verwaltung → Blaster) oder BOOT drücken und auf der Seite "Firmware-Update"
+#  Firmware-Version 6
+# =====================================================================
+
+substitutions:
+  name: irb
+  friendly_name: IR-Blaster
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  # Jeder Blaster bekommt einen eindeutigen Namen, z. B. irb-1a2b3c (gleiche Firmware für alle Räume)
+  name_add_mac_suffix: true
+  platformio_options:
+    # 4 MB Flash: 1 MB Dateisystem (LittleFS für Einstellungen und angelernte Tasten), Rest für Firmware + Updates
+    board_build.ldscript: eagle.flash.4m1m.ld
+
+external_components:
+  - source:
+      type: local
+      path: components
+
+esp8266:
+  board: esp12e        # ESP-12F, 4 MB Flash
+  restore_from_flash: false
+
+logger:
+  level: INFO
+
+# WLAN wird beim Flashen per USB eingetragen (Improv, web.esphome.io) und bleibt bei Updates erhalten.
+# Kein Hotspot: ein Blaster ohne WLAN ist nur per USB neu einzurichten.
+wifi:
+  min_auth_mode: WPA2
+
+improv_serial:
+
+# Firmware-Update im Browser – die Komponente lässt es nur im Einrichtungsmodus (BOOT-Taste) zu
+ota:
+  - platform: web_server
+  # Updates aus dem IR-Hub: Der Hub schickt Adresse und MD5-Prüfsumme über den gesicherten MQTT-Zugang,
+  # der Blaster lädt die Datei und schreibt sie nur, wenn die Prüfsumme stimmt.
+  - platform: http_request
+    id: ota_http
+
+http_request:
+  timeout: 30s
+  # Echtheit sichert die Prüfsumme aus dem MQTT-Kanal; so klappt es auch mit schulinternen Zertifikaten
+  verify_ssl: false
+
+# Einrichtungs- und Testseite; ohne BOOT-Taste gesperrt
+ir_remote_ui:
+  id: ir_ui
+  transmitter_id: ir_tx
+  receiver_id: ir_rx
+  carrier_frequency: 38kHz
+  on_ota_request:
+    - ota.http_request.flash:
+        id: ota_http
+        url: !lambda return url;
+        md5: !lambda return md5;
+
+# BOOT-Taste (SW2, GPIO0) schaltet den Einrichtungsmodus für 10 Minuten frei
+binary_sensor:
+  - platform: gpio
+    id: boot_button
+    pin:
+      number: GPIO0
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    internal: true
+    on_press:
+      - lambda: id(ir_ui).start_setup(600);
+
+# LED blinkt, solange der Einrichtungsmodus aktiv ist
+interval:
+  - interval: 400ms
+    then:
+      - lambda: |-
+          static bool on = false;
+          if (id(ir_ui).setup_active()) { on = !on; if (on) id(led_out).turn_on(); else id(led_out).turn_off(); }
+          else if (on) { on = false; id(led_out).turn_off(); }
+
+# Verbindung zum IR-Hub. Adresse und Passwort werden auf der Seite des Blasters eingetragen.
+mqtt:
+  broker: irhub.invalid
+  port: 1883
+  username: irb      # wird zur Laufzeit auf den Gerätenamen gesetzt
+  password: ""       # kommt aus dem Kopplungscode
+  discovery: false
+  reboot_timeout: 0s
+  max_payload_size: 4096
+  log_topic: null
+
+# ---------------------------------------------------------------- LED auf dem ESP-12F
+output:
+  - platform: gpio
+    pin:
+      number: GPIO2
+      inverted: true
+    id: led_out
+
+script:
+  - id: blink
+    mode: restart
+    then:
+      - output.turn_on: led_out
+      - delay: 120ms
+      - output.turn_off: led_out
+
+# ---------------------------------------------------------------- IR-Hardware
+remote_transmitter:
+  id: ir_tx
+  pin: GPIO14          # über MOSFET Q3, HIGH = LEDs an
+  carrier_duty_percent: 50%
+  on_transmit:
+    - script.execute: blink
+
+remote_receiver:
+  id: ir_rx
+  pin:
+    number: GPIO5
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  tolerance: 50%
+  filter: 50us
+  idle: 25ms
+  buffer_size: 4kb
+  on_raw:
+    - script.execute: blink

@@ -9,9 +9,14 @@
 #include "esphome/core/log.h"
 #include "esphome/components/network/util.h"
 
+#include "esphome/core/helpers.h"
+#ifdef USE_ESP32
 #include <nvs.h>
 #include <nvs_flash.h>
-#include <esp_random.h>
+#endif
+#ifdef USE_ESP8266
+#include <LittleFS.h>
+#endif
 #ifdef USE_WIFI
 #include "esphome/components/wifi/wifi_component.h"
 #endif
@@ -22,7 +27,7 @@ static const char *const TAG = "ir_remote_ui";
 static const char *const NVS_NS = "irui";
 static const uint32_t LEARN_TIMEOUT_MS = 20000;
 // Markierung, an der der IR-Hub hochgeladene Firmware erkennt (Version und Chip)
-extern "C" const char IRB_FW_MARK[] __attribute__((used)) = "IRBFW:" IRB_FW_VERSION ":esp32c6;";
+extern "C" const char IRB_FW_MARK[] __attribute__((used)) = "IRBFW:" IRB_FW_VERSION ":" IRB_CHIP ";";
 
 // Application speichert den Namen privat. Diese (standardkonforme) Konstruktion gibt Zugriff darauf,
 // damit ein im IR-Hub umbenannter Blaster mit dem neuen Namen startet (WLAN-Hostname, mDNS, MQTT).
@@ -134,6 +139,124 @@ IrButton *IrRemoteUi::find_button_(uint16_t id) {
   return nullptr;
 }
 
+// ---------------------------------------------------------------- Speicher
+// ESP32: NVS (wie bisher, vorhandene Daten bleiben lesbar). ESP8266: kleine Dateien im LittleFS.
+#ifdef USE_ESP32
+static bool kv_read(const char *key, std::vector<uint8_t> &out) {
+  nvs_handle_t h;
+  if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
+    return false;
+  size_t len = 0;
+  bool ok = false;
+  if (nvs_get_blob(h, key, nullptr, &len) == ESP_OK && len > 0) {
+    out.resize(len);
+    ok = nvs_get_blob(h, key, out.data(), &len) == ESP_OK;
+  }
+  nvs_close(h);
+  return ok;
+}
+static bool kv_write(const char *key, const void *data, size_t len) {
+  nvs_handle_t h;
+  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
+    return false;
+  esp_err_t e = nvs_set_blob(h, key, data, len);
+  if (e == ESP_OK)
+    e = nvs_commit(h);
+  nvs_close(h);
+  return e == ESP_OK;
+}
+static void kv_erase(const char *key) {
+  nvs_handle_t h;
+  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
+    return;
+  nvs_erase_key(h, key);
+  nvs_commit(h);
+  nvs_close(h);
+}
+static std::string kv_get_str(const char *key) {
+  nvs_handle_t h;
+  if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
+    return "";
+  size_t len = 0;
+  std::string out;
+  if (nvs_get_str(h, key, nullptr, &len) == ESP_OK && len > 1) {
+    out.resize(len);
+    if (nvs_get_str(h, key, &out[0], &len) == ESP_OK)
+      out.resize(len - 1);
+    else
+      out.clear();
+  }
+  nvs_close(h);
+  return out;
+}
+static void kv_set_str(const char *key, const std::string &val) {
+  nvs_handle_t h;
+  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
+    return;
+  if (val.empty())
+    nvs_erase_key(h, key);
+  else
+    nvs_set_str(h, key, val.c_str());
+  nvs_commit(h);
+  nvs_close(h);
+}
+#else
+static bool g_fs_ok = false;
+static bool fs_begin() {
+  if (!g_fs_ok) {
+    g_fs_ok = LittleFS.begin();
+    if (!g_fs_ok) {
+      ESP_LOGW(TAG, "LittleFS wird formatiert");
+      g_fs_ok = LittleFS.format() && LittleFS.begin();
+    }
+  }
+  return g_fs_ok;
+}
+static String kv_path(const char *key) { return String("/irui/") + key; }
+static bool kv_read(const char *key, std::vector<uint8_t> &out) {
+  if (!fs_begin())
+    return false;
+  File f = LittleFS.open(kv_path(key), "r");
+  if (!f)
+    return false;
+  out.resize(f.size());
+  size_t n = out.empty() ? 0 : f.read(out.data(), out.size());
+  f.close();
+  return n == out.size() && !out.empty();
+}
+static bool kv_write(const char *key, const void *data, size_t len) {
+  if (!fs_begin())
+    return false;
+  // erst in eine Hilfsdatei schreiben, dann umbenennen – ein Stromausfall zerstört so nie den alten Stand
+  String tmp = kv_path(key) + ".tmp";
+  File f = LittleFS.open(tmp, "w");
+  if (!f)
+    return false;
+  size_t n = f.write(static_cast<const uint8_t *>(data), len);
+  f.close();
+  if (n != len)
+    return false;
+  LittleFS.remove(kv_path(key));
+  return LittleFS.rename(tmp, kv_path(key));
+}
+static void kv_erase(const char *key) {
+  if (fs_begin())
+    LittleFS.remove(kv_path(key));
+}
+static std::string kv_get_str(const char *key) {
+  std::vector<uint8_t> v;
+  if (!kv_read(key, v))
+    return "";
+  return std::string(v.begin(), v.end());
+}
+static void kv_set_str(const char *key, const std::string &val) {
+  if (val.empty())
+    kv_erase(key);
+  else
+    kv_write(key, val.data(), val.size());
+}
+#endif
+
 // ---------------------------------------------------------------- Lebenszyklus
 void IrRemoteUi::apply_saved_name() {
   std::string n = this->nvs_get_str_("devname");
@@ -185,7 +308,7 @@ void IrRemoteUi::loop() {
   std::vector<uint16_t> erase;
   bool meta = false;
   {
-    std::lock_guard<std::mutex> lock(this->mutex_);
+    LockGuard lock(this->mutex_);
     if (this->learn_id_ != 0 && (int32_t) (millis() - this->learn_deadline_) > 0) {
       this->learn_id_ = 0;
       this->message_ = "Anlernen abgebrochen: kein Signal empfangen";
@@ -207,7 +330,7 @@ void IrRemoteUi::loop() {
   if (this->pending_config_) {
     std::string b, pw;
     {
-      std::lock_guard<std::mutex> lock(this->mutex_);
+      LockGuard lock(this->mutex_);
       b = this->pending_broker_;
       pw = this->pending_password_;
       this->pending_config_ = false;
@@ -254,7 +377,7 @@ void IrRemoteUi::loop() {
     std::string label;
     bool ok = this->load_code_(send_id, raw);
     {
-      std::lock_guard<std::mutex> lock(this->mutex_);
+      LockGuard lock(this->mutex_);
       IrButton *b = this->find_button_(send_id);
       label = b ? b->name : std::string("Taste");
     }
@@ -263,10 +386,10 @@ void IrRemoteUi::loop() {
       call.get_data()->set_carrier_frequency(this->carrier_);
       call.get_data()->set_data(raw);
       call.perform();
-      std::lock_guard<std::mutex> lock(this->mutex_);
+      LockGuard lock(this->mutex_);
       this->message_ = "„" + label + "“ gesendet";
     } else {
-      std::lock_guard<std::mutex> lock(this->mutex_);
+      LockGuard lock(this->mutex_);
       this->message_ = "„" + label + "“ ist noch nicht angelernt";
     }
   }
@@ -287,12 +410,12 @@ bool IrRemoteUi::on_receive(remote_base::RemoteReceiveData data) {
       p += std::to_string((int) raw[i]);
     }
     mqtt::global_mqtt_client->publish(this->topic_base_ + "/learned", p, 1);
-    std::lock_guard<std::mutex> lock(this->mutex_);
+    LockGuard lock(this->mutex_);
     this->message_ = "Code an den Server geschickt (" + std::to_string(n) + " Pulse)";
     return false;
   }
 #endif
-  std::lock_guard<std::mutex> lock(this->mutex_);
+  LockGuard lock(this->mutex_);
   this->last_rx_len_ = raw.size();
   this->rx_count_++;
   if (this->learn_id_ == 0) {
@@ -321,24 +444,56 @@ bool IrRemoteUi::on_receive(remote_base::RemoteReceiveData data) {
 }
 
 // ---------------------------------------------------------------- Web
+// Die Webserver-Bibliothek unterscheidet sich zwischen ESP32 (ESP-IDF) und ESP8266 (Arduino)
+static std::string req_url(AsyncWebServerRequest *r) {
+#ifdef USE_ESP32
+  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
+  StringRef u = r->url_to(buf);
+  return std::string(u.c_str(), u.size());
+#else
+  return std::string(r->url().c_str());
+#endif
+}
+static std::string req_arg(AsyncWebServerRequest *r, const char *name) {
+#ifdef USE_ESP32
+  return r->arg(name);
+#else
+  return std::string(r->arg(name).c_str());
+#endif
+}
+static bool req_header_is(AsyncWebServerRequest *r, const char *name, const char *val) {
+#ifdef USE_ESP32
+  return r->get_header(name).value_or("") == val;
+#else
+  return r->hasHeader(name) && r->header(name) == val;
+#endif
+}
+static void send_text(AsyncWebServerRequest *r, int code, const char *type, const std::string &body) {
+#ifdef USE_ESP32
+  auto *res = r->beginResponse(code, type, body);
+#else
+  auto *res = r->beginResponse(code, type, String(body.c_str()));
+#endif
+  res->addHeader("Cache-Control", "no-store");
+  r->send(res);
+}
+
 void IrRemoteUi::start_setup(uint32_t seconds) {
   this->setup_on_ = true;
   this->setup_until_ = millis() + seconds * 1000;
   char tok[17];
-  snprintf(tok, sizeof(tok), "%08lx%08lx", (unsigned long) esp_random(), (unsigned long) esp_random());
+  snprintf(tok, sizeof(tok), "%08lx%08lx", (unsigned long) random_uint32(), (unsigned long) random_uint32());
   {
-    std::lock_guard<std::mutex> lock(this->mutex_);
+    LockGuard lock(this->mutex_);
     this->pair_token_ = tok;
   }
   ESP_LOGW(TAG, "Einrichtungsmodus für %u Minuten aktiv", (unsigned) (seconds / 60));
-  std::lock_guard<std::mutex> lock(this->mutex_);
+  LockGuard lock(this->mutex_);
   this->message_ = "Einrichtungsmodus aktiv";
 }
 
 bool IrRemoteUi::canHandle(AsyncWebServerRequest *request) const {
-  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(buf);
-  std::string u(url.c_str(), url.size());
+  std::string u = req_url(request);
   if (request->method() == HTTP_POST) {
     // Firmware-Upload abfangen, solange kein Einrichtungsmodus aktiv ist (sonst übernimmt OTA)
     if (u == "/update")
@@ -351,27 +506,26 @@ bool IrRemoteUi::canHandle(AsyncWebServerRequest *request) const {
 }
 
 void IrRemoteUi::handleRequest(AsyncWebServerRequest *request) {
-  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(buf);
-  std::string u(url.c_str(), url.size());
+  std::string u = req_url(request);
 
   if (u == "/update") {
-    request->send(403, "text/plain; charset=utf-8",
-                  "Firmware-Update nur im Einrichtungsmodus: BOOT-Taste am Blaster kurz drücken und erneut versuchen.");
+    send_text(request, 403, "text/plain; charset=utf-8",
+              "Firmware-Update nur im Einrichtungsmodus: BOOT-Taste am Blaster kurz drücken und erneut versuchen.");
     return;
   }
   if (request->method() == HTTP_POST) {
     // Ändernde Befehle: nur im Einrichtungsmodus und nur mit eigenem Header (fremde Webseiten können ihn nicht setzen)
     if (!this->setup_active()) {
-      request->send(403, "application/json", "{\"error\":\"Gesperrt – BOOT-Taste am Blaster drücken\"}");
+      send_text(request, 403, "application/json", "{\"error\":\"Gesperrt – BOOT-Taste am Blaster drücken\"}");
       return;
     }
-    if (request->get_header("X-IR").value_or("") != "1") {
-      request->send(403, "application/json", "{\"error\":\"Ungültige Anfrage\"}");
+    if (!req_header_is(request, "X-IR", "1")) {
+      send_text(request, 403, "application/json", "{\"error\":\"Ungültige Anfrage\"}");
       return;
     }
   }
   if (u == "/" || u == "/remote") {
+    // Auf dem ESP8266 liegt die Seite im Flash (PROGMEM); beginResponse liest sie von dort
     auto *res = request->beginResponse(200, "text/html; charset=utf-8", reinterpret_cast<const uint8_t *>(INDEX_HTML),
                                        sizeof(INDEX_HTML) - 1);
     res->addHeader("Cache-Control", "no-store");
@@ -382,12 +536,10 @@ void IrRemoteUi::handleRequest(AsyncWebServerRequest *request) {
   int code = 200;
   std::string body;
   {
-    std::lock_guard<std::mutex> lock(this->mutex_);
+    LockGuard lock(this->mutex_);
     body = this->api_(u.substr(5), request, code);
   }
-  auto *res = request->beginResponse(code, "application/json", body);
-  res->addHeader("Cache-Control", "no-store");
-  request->send(res);
+  send_text(request, code, "application/json", body);
 }
 
 // Läuft im Webserver-Task, Mutex ist gesperrt.
@@ -410,7 +562,7 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "dev/add") {
-    std::string name = clean_name_(request->arg("name"));
+    std::string name = clean_name_(req_arg(request, "name"));
     if (name.empty())
       return err("Name fehlt");
     if (this->devices_.size() >= MAX_DEVICES)
@@ -421,8 +573,8 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "dev/rename") {
-    IrDevice *d = this->find_device_(parse_id(request->arg("id")));
-    std::string name = clean_name_(request->arg("name"));
+    IrDevice *d = this->find_device_(parse_id(req_arg(request, "id")));
+    std::string name = clean_name_(req_arg(request, "name"));
     if (d == nullptr || name.empty())
       return err("Ungültig");
     d->name = name;
@@ -430,7 +582,7 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "dev/del") {
-    uint16_t id = parse_id(request->arg("id"));
+    uint16_t id = parse_id(req_arg(request, "id"));
     IrDevice *d = this->find_device_(id);
     if (d == nullptr)
       return err("Gerät nicht gefunden");
@@ -448,8 +600,8 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "btn/add") {
-    uint16_t dev = parse_id(request->arg("dev"));
-    std::string name = clean_name_(request->arg("name"));
+    uint16_t dev = parse_id(req_arg(request, "dev"));
+    std::string name = clean_name_(req_arg(request, "name"));
     if (this->find_device_(dev) == nullptr)
       return err("Gerät nicht gefunden");
     if (name.empty())
@@ -461,8 +613,8 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "btn/rename") {
-    IrButton *b = this->find_button_(parse_id(request->arg("id")));
-    std::string name = clean_name_(request->arg("name"));
+    IrButton *b = this->find_button_(parse_id(req_arg(request, "id")));
+    std::string name = clean_name_(req_arg(request, "name"));
     if (b == nullptr || name.empty())
       return err("Ungültig");
     b->name = name;
@@ -470,7 +622,7 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "btn/del") {
-    uint16_t id = parse_id(request->arg("id"));
+    uint16_t id = parse_id(req_arg(request, "id"));
     IrButton *b = this->find_button_(id);
     if (b == nullptr)
       return err("Taste nicht gefunden");
@@ -485,8 +637,8 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "btn/move") {
-    uint16_t id = parse_id(request->arg("id"));
-    int dir = request->arg("dir") == "-1" ? -1 : 1;
+    uint16_t id = parse_id(req_arg(request, "id"));
+    int dir = req_arg(request, "dir") == "-1" ? -1 : 1;
     auto it = std::find_if(this->buttons_.begin(), this->buttons_.end(), [id](const IrButton &x) { return x.id == id; });
     if (it == this->buttons_.end())
       return err("Taste nicht gefunden");
@@ -512,7 +664,7 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "learn") {
-    IrButton *b = this->find_button_(parse_id(request->arg("id")));
+    IrButton *b = this->find_button_(parse_id(req_arg(request, "id")));
     if (b == nullptr)
       return err("Taste nicht gefunden");
     this->learn_id_ = b->id;
@@ -527,7 +679,7 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
     return this->state_json_();
   }
   if (path == "send") {
-    IrButton *b = this->find_button_(parse_id(request->arg("id")));
+    IrButton *b = this->find_button_(parse_id(req_arg(request, "id")));
     if (b == nullptr)
       return err("Taste nicht gefunden");
     if (b->len == 0)
@@ -548,7 +700,7 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
   }
   if (path == "pair") {
     // Kopplung durch den IR-Hub nach Scan des QR-Codes: Einmal-Code muss stimmen
-    std::string tok = request->arg("token");
+    std::string tok = req_arg(request, "token");
     if (this->pair_token_.empty() || tok.size() != this->pair_token_.size()) {
       code = 403;
       return "{\"error\":\"Falscher Code\"}";
@@ -560,24 +712,24 @@ std::string IrRemoteUi::api_(const std::string &path, AsyncWebServerRequest *req
       code = 403;
       return "{\"error\":\"Falscher Code\"}";
     }
-    std::string broker = clean_name_(request->arg("broker"));
-    std::string pw = request->arg("password");
+    std::string broker = clean_name_(req_arg(request, "broker"));
+    std::string pw = req_arg(request, "password");
     if (broker.empty() || pw.empty())
       return err("Server oder Passwort fehlt");
     this->pair_token_.clear();
     this->pending_broker_ = broker;
     this->pending_password_ = pw;
     this->pending_config_ = true;
-    this->message_ = "Vom IR-Hub gekoppelt, Beetle startet neu …";
+    this->message_ = "Vom IR-Hub gekoppelt, Blaster startet neu …";
     return std::string("{\"ok\":true,\"name\":\"") + json_escape(App.get_name().str()) + "\"}";
   }
   if (path == "config/set") {
-    std::string broker = clean_name_(request->arg("broker"));
-    std::string pw = request->arg("password");
+    std::string broker = clean_name_(req_arg(request, "broker"));
+    std::string pw = req_arg(request, "password");
     this->pending_broker_ = broker;
     this->pending_password_ = pw;
     this->pending_config_ = true;
-    this->message_ = "Gespeichert, Beetle startet neu …";
+    this->message_ = "Gespeichert, Blaster startet neu …";
     return "{\"ok\":true}";
   }
   code = 404;
@@ -639,7 +791,7 @@ static void put_str(std::vector<uint8_t> &v, const std::string &s) {
 void IrRemoteUi::save_meta_() {
   std::vector<uint8_t> blob;
   {
-    std::lock_guard<std::mutex> lock(this->mutex_);
+    LockGuard lock(this->mutex_);
     blob.push_back(1);  // Version
     put16(blob, this->next_id_);
     blob.push_back(static_cast<uint8_t>(this->devices_.size()));
@@ -655,32 +807,16 @@ void IrRemoteUi::save_meta_() {
       put_str(blob, b.name);
     }
   }
-  nvs_handle_t h;
-  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
-    ESP_LOGE(TAG, "NVS öffnen fehlgeschlagen");
-    return;
-  }
-  esp_err_t e = nvs_set_blob(h, "meta", blob.data(), blob.size());
-  if (e == ESP_OK)
-    e = nvs_commit(h);
-  nvs_close(h);
-  if (e != ESP_OK)
-    ESP_LOGE(TAG, "Speichern fehlgeschlagen: %s", esp_err_to_name(e));
+  if (!kv_write("meta", blob.data(), blob.size()))
+    ESP_LOGE(TAG, "Speichern fehlgeschlagen");
 }
 
 void IrRemoteUi::save_code_(uint16_t id, const std::vector<int16_t> &code) {
   char key[12];
   snprintf(key, sizeof(key), "c%u", (unsigned) id);
-  nvs_handle_t h;
-  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
-    return;
-  esp_err_t e = nvs_set_blob(h, key, code.data(), code.size() * sizeof(int16_t));
-  if (e == ESP_OK)
-    e = nvs_commit(h);
-  nvs_close(h);
-  if (e != ESP_OK) {
-    ESP_LOGE(TAG, "Code speichern fehlgeschlagen: %s", esp_err_to_name(e));
-    std::lock_guard<std::mutex> lock(this->mutex_);
+  if (!kv_write(key, code.data(), code.size() * sizeof(int16_t))) {
+    ESP_LOGE(TAG, "Code speichern fehlgeschlagen");
+    LockGuard lock(this->mutex_);
     this->message_ = "Fehler: Speicher voll?";
   }
 }
@@ -688,45 +824,25 @@ void IrRemoteUi::save_code_(uint16_t id, const std::vector<int16_t> &code) {
 bool IrRemoteUi::load_code_(uint16_t id, std::vector<int32_t> &out) {
   char key[12];
   snprintf(key, sizeof(key), "c%u", (unsigned) id);
-  nvs_handle_t h;
-  if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
+  std::vector<uint8_t> raw;
+  if (!kv_read(key, raw) || raw.size() < 2)
     return false;
-  size_t len = 0;
-  bool ok = false;
-  if (nvs_get_blob(h, key, nullptr, &len) == ESP_OK && len > 0) {
-    std::vector<int16_t> tmp(len / sizeof(int16_t));
-    if (nvs_get_blob(h, key, tmp.data(), &len) == ESP_OK) {
-      out.assign(tmp.begin(), tmp.end());
-      ok = true;
-    }
-  }
-  nvs_close(h);
-  return ok;
+  out.resize(raw.size() / 2);
+  for (size_t i = 0; i < out.size(); i++)
+    out[i] = static_cast<int16_t>(raw[2 * i] | (raw[2 * i + 1] << 8));
+  return true;
 }
 
 void IrRemoteUi::erase_code_(uint16_t id) {
   char key[12];
   snprintf(key, sizeof(key), "c%u", (unsigned) id);
-  nvs_handle_t h;
-  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
-    return;
-  nvs_erase_key(h, key);
-  nvs_commit(h);
-  nvs_close(h);
+  kv_erase(key);
 }
 
 void IrRemoteUi::load_() {
-  nvs_handle_t h;
-  if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
-    return;  // noch nichts gespeichert
-  size_t len = 0;
   std::vector<uint8_t> blob;
-  if (nvs_get_blob(h, "meta", nullptr, &len) == ESP_OK && len > 0) {
-    blob.resize(len);
-    if (nvs_get_blob(h, "meta", blob.data(), &len) != ESP_OK)
-      blob.clear();
-  }
-  nvs_close(h);
+  if (!kv_read("meta", blob))
+    return;  // noch nichts gespeichert
   if (blob.size() < 6 || blob[0] != 1)
     return;
 
@@ -776,34 +892,9 @@ void IrRemoteUi::load_() {
   ESP_LOGI(TAG, "Geladen: %u Geräte, %u Tasten", (unsigned) this->devices_.size(), (unsigned) this->buttons_.size());
 }
 
-std::string IrRemoteUi::nvs_get_str_(const char *key) {
-  nvs_handle_t h;
-  if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK)
-    return "";
-  size_t len = 0;
-  std::string out;
-  if (nvs_get_str(h, key, nullptr, &len) == ESP_OK && len > 1) {
-    out.resize(len);
-    if (nvs_get_str(h, key, &out[0], &len) == ESP_OK)
-      out.resize(len - 1);
-    else
-      out.clear();
-  }
-  nvs_close(h);
-  return out;
-}
+std::string IrRemoteUi::nvs_get_str_(const char *key) { return kv_get_str(key); }
 
-void IrRemoteUi::nvs_set_str_(const char *key, const std::string &val) {
-  nvs_handle_t h;
-  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK)
-    return;
-  if (val.empty())
-    nvs_erase_key(h, key);
-  else
-    nvs_set_str(h, key, val.c_str());
-  nvs_commit(h);
-  nvs_close(h);
-}
+void IrRemoteUi::nvs_set_str_(const char *key, const std::string &val) { kv_set_str(key, val); }
 
 #ifdef USE_MQTT
 void IrRemoteUi::mqtt_setup_() {
@@ -840,7 +931,7 @@ void IrRemoteUi::mqtt_setup_() {
     if (s > 120)
       s = 120;
     this->mqtt_learn_until_ = millis() + s * 1000;
-    std::lock_guard<std::mutex> lock(this->mutex_);
+    LockGuard lock(this->mutex_);
     this->message_ = "Server wartet auf ein Signal zum Anlernen …";
   }, 1);
   // Firmware-Update: "<md5>;<url>" – die Datei liegt beim IR-Hub, der MD5-Wert wird beim Schreiben geprüft
@@ -874,7 +965,7 @@ void IrRemoteUi::publish_info_(const char *ota_state) {
 #ifdef USE_WIFI
   rssi = wifi::global_wifi_component->wifi_rssi();
 #endif
-  std::string p = std::string("{\"fw\":\"" IRB_FW_VERSION "\",\"ip\":\"") + local_ip() + "\",\"rssi\":" +
+  std::string p = std::string("{\"fw\":\"" IRB_FW_VERSION "\",\"chip\":\"" IRB_CHIP "\",\"ip\":\"") + local_ip() + "\",\"rssi\":" +
                   std::to_string(rssi) + ",\"ota\":\"" + ota_state + "\"}";
   mqtt::global_mqtt_client->publish(this->topic_base_ + "/info", p, 1, true);
 }
@@ -908,7 +999,7 @@ void IrRemoteUi::mqtt_send_(const std::string &payload) {
   call.get_data()->set_carrier_frequency(carrier);
   call.get_data()->set_data(raw);
   call.perform();
-  std::lock_guard<std::mutex> lock(this->mutex_);
+  LockGuard lock(this->mutex_);
   this->message_ = "Befehl vom Server gesendet";
 }
 #endif
