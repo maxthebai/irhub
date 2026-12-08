@@ -74,8 +74,8 @@ unter der die Blaster den Server dort erreichen.
 
 ## 4. Blaster einrichten (pro Raum)
 
-1. Per USB über web.esphome.io flashen – dieselbe Datei für alle Räume: `firmware/bin/ir-blaster-esp8266-v6.bin`
-   (eigene Platine) bzw. `firmware/bin/ir-beetle-v6.factory.bin` (Beetle).
+1. Per USB über web.esphome.io flashen – dieselbe Datei für alle Räume: `firmware/bin/ir-blaster-esp8266-v7.bin`
+   (eigene Platine) bzw. `firmware/bin/ir-beetle-v7.factory.bin` (Beetle).
    Direkt danach fragt die Seite nach dem WLAN: RBG-Mobil-WLAN eintragen.
 2. **BOOT-Taste am Blaster kurz drücken** (LED blinkt) und seine Seite öffnen (`http://irb-xxxxxx.local` oder IP).
    Unter **„Zentraler Server“** zeigt er einen QR-Code.
@@ -88,12 +88,12 @@ unter der die Blaster den Server dort erreichen.
 startet neu und heißt dann auch im Netzwerk so (`http://raum-204.local`, Hostname im WLAN). Raum-Zuordnung bleibt.
 
 Bereits laufende Beetles (Version 2–4) einmal über ihre Seite unten bei „Firmware-Update“ mit
-`ir-beetle-v6.ota.bin` aktualisieren (bei Version 4 vorher BOOT drücken). WLAN, angelernte Tasten und Kopplung bleiben erhalten.
+`ir-beetle-v7.ota.bin` aktualisieren (bei Version 4 vorher BOOT drücken). WLAN, angelernte Tasten und Kopplung bleiben erhalten.
 
 ## Firmware-Updates aus der Verwaltung
 
-**Verwaltung → Blaster → Firmware-Updates:** Update-Datei hochladen (`ir-blaster-esp8266-v6.bin` bzw.
-`ir-beetle-v6.ota.bin`). Der IR-Hub prüft, ob es wirklich eine IR-Blaster-Firmware ist, erkennt den Chip und hält
+**Verwaltung → Blaster → Firmware-Updates:** Update-Datei hochladen (`ir-blaster-esp8266-v7.bin` bzw.
+`ir-beetle-v7.ota.bin`). Der IR-Hub prüft, ob es wirklich eine IR-Blaster-Firmware ist, erkennt den Chip und hält
 je Chip die neueste Datei bereit. Jeder Blaster bekommt nur die Firmware für seinen Chip. Dann **Alle aktualisieren** oder einzeln
 **Aktualisieren**. Die Blaster laden die Datei vom IR-Hub (`FIRMWARE_BASE_URL`, Standard `BASE_URL`) und schreiben sie nur,
 wenn die MD5-Prüfsumme aus dem MQTT-Kanal stimmt. Die Liste zeigt Version, Fortschritt, IP und WLAN-Signal jedes Blasters.

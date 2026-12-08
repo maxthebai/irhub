@@ -38,8 +38,8 @@ Reverse-Proxy.
 
 | Hardware | Datei für USB (web.esphome.io) | Datei für Updates im IR-Hub |
 |---|---|---|
-| Eigene Platine (ESP-12F / ESP8266) | `firmware/bin/ir-blaster-esp8266-v6.bin` | dieselbe Datei |
-| Beetle ESP32-C6 | `firmware/bin/ir-beetle-v6.factory.bin` | `firmware/bin/ir-beetle-v6.ota.bin` |
+| Eigene Platine (ESP-12F / ESP8266) | `firmware/bin/ir-blaster-esp8266-v7.bin` | dieselbe Datei |
+| Beetle ESP32-C6 | `firmware/bin/ir-beetle-v7.factory.bin` | `firmware/bin/ir-beetle-v7.ota.bin` |
 
 1. Die passende Datei per USB über [web.esphome.io](https://web.esphome.io) (Chrome oder Edge) flashen und
    dabei das WLAN eintragen.

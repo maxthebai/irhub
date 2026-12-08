@@ -297,10 +297,33 @@ void IrRemoteUi::dump_config() {
                 (unsigned) this->devices_.size(), (unsigned) this->buttons_.size(), (unsigned) this->carrier_);
 }
 
+void IrRemoteUi::log_address_(const std::string &ip) {
+  const char *n = App.get_name().c_str();
+  ESP_LOGI(TAG, "WLAN verbunden – IP-Adresse: %s  ·  Name: %s  ·  Seite: http://%s/ oder http://%s.local/", ip.c_str(),
+           n, ip.c_str(), n);
+}
+
 void IrRemoteUi::loop() {
   if (this->reboot_at_ != 0 && (int32_t) (millis() - this->reboot_at_) > 0) {
     this->reboot_at_ = 0;
     App.safe_reboot();
+  }
+  // IP-Adresse ins Log: beim Verbinden/bei Änderung und danach alle 5 Minuten (für später geöffnete Logs)
+  uint32_t now_ms = millis();
+  if (now_ms - this->ip_check_at_ >= 1000) {
+    this->ip_check_at_ = now_ms;
+    std::string ip = local_ip();
+    if (ip != this->logged_ip_) {
+      this->logged_ip_ = ip;
+      this->ip_logged_at_ = now_ms;
+      if (ip.empty())
+        ESP_LOGW(TAG, "WLAN getrennt – keine IP-Adresse");
+      else
+        this->log_address_(ip);
+    } else if (!ip.empty() && now_ms - this->ip_logged_at_ >= 300000) {
+      this->ip_logged_at_ = now_ms;
+      this->log_address_(ip);
+    }
   }
   uint16_t send_id = 0;
   uint16_t code_id = 0;
@@ -488,6 +511,8 @@ void IrRemoteUi::start_setup(uint32_t seconds) {
     this->pair_token_ = tok;
   }
   ESP_LOGW(TAG, "Einrichtungsmodus für %u Minuten aktiv", (unsigned) (seconds / 60));
+  if (!this->logged_ip_.empty())
+    this->log_address_(this->logged_ip_);
   LockGuard lock(this->mutex_);
   this->message_ = "Einrichtungsmodus aktiv";
 }

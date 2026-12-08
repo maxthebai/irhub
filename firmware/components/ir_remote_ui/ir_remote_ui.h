@@ -22,7 +22,7 @@ static const size_t MAX_BUTTONS = 160;
 static const size_t MAX_PULSES = 500;
 static const size_t MAX_NAME = 32;
 // Firmware-Version; der IR-Hub liest sie aus der .bin-Datei (Markierung "IRBFW:<version>:<chip>;")
-#define IRB_FW_VERSION "6"
+#define IRB_FW_VERSION "7"
 #ifdef USE_ESP8266
 #define IRB_CHIP "esp8266"
 #else
@@ -92,6 +92,10 @@ class IrRemoteUi : public Component, public AsyncWebHandler, public remote_base:
   void publish_info_(const char *ota_state);
   uint32_t mqtt_learn_until_{0};
   bool was_connected_{false};
+  void log_address_(const std::string &ip);
+  std::string logged_ip_;
+  uint32_t ip_check_at_{0};
+  uint32_t ip_logged_at_{0};
   bool pending_ota_{false};
   std::string ota_url_, ota_md5_;
   bool pending_rename_{false};
