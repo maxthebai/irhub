@@ -115,7 +115,8 @@ def convert(fmt, value):
 
 
 # ---------------------------------------------------------------- Vorlagen
-# Optoma: NEC mit Kundencode 32 CD, Tastencodes aus den Optoma-Handbüchern (Abschnitt „IR remote codes“).
+# Optoma: NEC mit Kundencode 32 CD, Tastencodes aus den Optoma-Handbüchern (Abschnitt „IR remote codes“),
+# gängige Belegung der Modelle mit getrennten Ein-/Aus-Codes (z. B. HD39HDR/EH412, TH7500, ZK400).
 # Ältere Modelle haben nur „Ein/Aus“ (81) statt getrennter Ein- und Aus-Befehle.
 TEMPLATES = {
     "optoma": {
@@ -125,9 +126,10 @@ TEMPLATES = {
             ("Ein", "nec", "32 CD 02 FD"),
             ("Aus", "nec", "32 CD 2E D1"),
             ("Ein/Aus (ältere Modelle)", "nec", "32 CD 81 7E"),
-            ("Quelle", "nec", "32 CD C3 3C"),
+            ("Quelle", "nec", "32 CD 18 E7"),
             ("HDMI 1", "nec", "32 CD 16 E9"),
-            ("VGA 1", "nec", "32 CD 8E 71"),
+            ("HDMI 2", "nec", "32 CD 30 CF"),
+            ("VGA 1", "nec", "32 CD 1B E4"),
             ("Re-Sync", "nec", "32 CD 04 FB"),
             ("Bild aus (AV-Stumm)", "nec", "32 CD 03 FC"),
             ("Freeze", "nec", "32 CD 06 F9"),
