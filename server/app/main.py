@@ -23,6 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import secrets_store
 from .db import DB, now
+from . import ircodes
 from .mqtt import Bridge, DynsecError, valid_name
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -336,6 +337,7 @@ async def admin_state(request: Request):
           for f in db.q("SELECT chip, version, md5, size, uploaded_at, uploaded_by FROM firmwares")}
     return {"models": db.model_tree(), "rooms": rooms,
             "blasters": blaster_list(), "firmwares": fw, "chips": CHIPS,
+            "templates": {k: t["name"] for k, t in ircodes.TEMPLATES.items()},
             "learn": bridge.learn_status(), "mqtt": bridge.connected, "base_url": CFG["base_url"],
             "blaster_server": CFG["blaster_server"], "prefix": CFG["prefix"], "me": current_user(request)["username"]}
 
@@ -347,10 +349,20 @@ async def add_model(request: Request):
     name = clean(body.get("name"))
     if db.one("SELECT id FROM models WHERE name=?", (name,)):
         raise HTTPException(409, "Gerätemodell gibt es schon")
-    mid = db.x("INSERT INTO models(name) VALUES(?)", (name,))
-    for i, b in enumerate(body.get("buttons") or []):
-        db.x("INSERT INTO buttons(model_id,name,pos) VALUES(?,?,?)", (mid, clean(b, 32), i))
-    db.log(u["username"], None, f"Gerätemodell angelegt: {name}")
+    tpl = ircodes.TEMPLATES.get(body.get("template") or "")
+    if body.get("template") and not tpl:
+        raise HTTPException(400, "Unbekannte Vorlage")
+    mid = db.x("INSERT INTO models(name, carrier) VALUES(?,?)", (name, tpl["carrier"] if tpl else 38000))
+    if tpl:
+        # Vorlage: Tasten gleich mit Codes anlegen
+        for i, (bname, fmt, value) in enumerate(tpl["buttons"]):
+            _, pulses = ircodes.convert(fmt, value)
+            db.x("INSERT INTO buttons(model_id,name,pos,code,learned_at,learned_by) VALUES(?,?,?,?,?,?)",
+                 (mid, bname, i, ",".join(map(str, pulses)), now(), f"Vorlage {tpl['name']}"))
+    else:
+        for i, b in enumerate(body.get("buttons") or []):
+            db.x("INSERT INTO buttons(model_id,name,pos) VALUES(?,?,?)", (mid, clean(b, 32), i))
+    db.log(u["username"], None, f"Gerätemodell angelegt: {name}" + (f" (Vorlage {tpl['name']})" if tpl else ""))
     return {"id": mid}
 
 
@@ -402,6 +414,29 @@ async def edit_button(bid: int, request: Request):
     if body.get("forget"):
         db.x("UPDATE buttons SET code=NULL, learned_at=NULL, learned_by=NULL WHERE id=?", (bid,))
     return {"ok": True}
+
+
+@app.post("/api/admin/buttons/{bid}/code")
+async def set_code(bid: int, request: Request):
+    """Code ohne Anlernen eintragen: NEC (Hex-Bytes), Pronto-Hex oder rohe Pulse."""
+    u = current_user(request, admin=True)
+    body = await request.json()
+    b = db.one("SELECT b.id, b.name, b.model_id, m.carrier, m.name AS model FROM buttons b "
+               "JOIN models m ON m.id=b.model_id WHERE b.id=?", (bid,))
+    if not b:
+        raise HTTPException(404, "Taste nicht gefunden")
+    try:
+        carrier, pulses = ircodes.convert(str(body.get("format", "")), str(body.get("value", "")))
+    except ircodes.CodeError as e:
+        raise HTTPException(400, str(e))
+    note = ""
+    if carrier and abs(carrier - b["carrier"]) > 1000:
+        db.x("UPDATE models SET carrier=? WHERE id=?", (carrier, b["model_id"]))
+        note = f" Trägerfrequenz des Modells auf {carrier} Hz gesetzt."
+    db.x("UPDATE buttons SET code=?, learned_at=?, learned_by=? WHERE id=?",
+         (",".join(map(str, pulses)), now(), u["username"] + " (eingegeben)", bid))
+    db.log(u["username"], None, f"Code eingegeben: {b['model']} / {b['name']}")
+    return {"ok": True, "pulses": len(pulses), "note": note}
 
 
 @app.delete("/api/admin/buttons/{bid}")

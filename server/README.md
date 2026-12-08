@@ -117,6 +117,12 @@ Die Ordner `data/` und `mosquitto-data/` und die Datei `.env` behalten, alles an
 Unter `/impressum` (ohne Anmeldung erreichbar, verlinkt unten auf jeder Seite) steht das Impressum des RBG Langenau.
 Eigene Fassung: HTML-Datei als `data/impressum.html` ablegen, sie hat Vorrang.
 
+## Codes ohne Anlernen
+
+Wenn keine Fernbedienung da ist: **Verwaltung → Gerätemodelle → Code eingeben** bei einer Taste. Möglich sind
+**NEC** (Hex-Bytes wie im Handbuch, z. B. `32 CD 02 FD`), **Pronto-Hex** (aus Code-Datenbanken) und **Roh-Pulse**.
+Für **Optoma**-Beamer gibt es beim Anlegen eine **Vorlage**, die alle üblichen Tasten gleich mit Codes anlegt.
+
 ## Betrieb
 
 * **Sicherung:** `data/` und `mosquitto-data/` sichern (Proxmox-Backup des Containers reicht).

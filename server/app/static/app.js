@@ -186,16 +186,59 @@ function adminRooms(A) {
   return box;
 }
 
+// ---------------------------------------------------------------- Code ohne Anlernen eingeben
+const CODE_FORMATS = {
+  nec: { label: "NEC (Hex-Bytes)", ph: "32 CD 02 FD",
+    help: "Steht bei vielen Beamern im Handbuch unter „IR-Codes“: Kundencode (Byte 1–2) und Tastencode (Byte 3–4). Zwei Bytes (Adresse, Befehl) gehen auch." },
+  pronto: { label: "Pronto-Hex", ph: "0000 006D 0022 0002 0157 00AC 0015 0016 …",
+    help: "Format der meisten Code-Datenbanken im Internet. Beginnt mit „0000“." },
+  raw: { label: "Roh-Pulse (µs)", ph: "9000, -4500, 560, -560, 560, -1690, …",
+    help: "Positive Zahlen = Licht an, negative = aus. Ohne Vorzeichen wird abwechselnd an/aus gelesen, beginnend mit an." },
+};
+function codeDialog(b, mo) {
+  let fmt = localStorage.getItem("codeFormat") || "nec";
+  if (!CODE_FORMATS[fmt]) fmt = "nec";
+  const sel = el("select", { "aria-label": "Format" });
+  for (const [k, f] of Object.entries(CODE_FORMATS)) sel.append(el("option", { value: k, selected: k === fmt }, f.label));
+  const ta = el("textarea", { rows: "4", "aria-label": "Code", style: "width:100%;font-family:ui-monospace,monospace" });
+  const help = el("p", { class: "muted", style: "margin:6px 0 0" });
+  const msg = el("p", { role: "status", style: "min-height:1.4em;margin:8px 0" });
+  const upd = () => { const f = CODE_FORMATS[sel.value]; ta.placeholder = f.ph; help.textContent = f.help; };
+  sel.addEventListener("change", () => { localStorage.setItem("codeFormat", sel.value); upd(); });
+  upd();
+  const close = () => { ov.remove(); document.removeEventListener("keydown", esc); };
+  const esc = e => { if (e.key === "Escape") close(); };
+  const save = async () => {
+    if (!ta.value.trim()) { msg.textContent = "Bitte einen Code eingeben."; return; }
+    try {
+      const r = await api("admin/buttons/" + b.id + "/code", "POST", { format: sel.value, value: ta.value });
+      close(); status("„" + b.name + "“ gespeichert (" + r.pulses + " Pulse)." + (r.note || "") + " Mit „Testen“ ausprobieren."); await route(true);
+    } catch (e) { msg.textContent = e.message; msg.style.color = "var(--bad)"; }
+  };
+  const ov = el("div", { class: "overlay show", role: "dialog", "aria-modal": "true", "aria-labelledby": "codeTitle" },
+    el("div", { class: "dialog", style: "max-width:520px;text-align:left" },
+      el("h3", { id: "codeTitle" }, "Code eingeben: " + mo.name + " – " + b.name),
+      el("div", { class: "row", style: "margin-bottom:8px" }, el("span", {}, "Format:"), sel), ta, help, msg,
+      el("div", { class: "row", style: "justify-content:flex-end" },
+        el("button", { class: "btn", on: { click: close } }, "Abbrechen"),
+        el("button", { class: "btn primary", on: { click: save } }, "Speichern"))));
+  document.body.append(ov); document.addEventListener("keydown", esc); ta.focus();
+}
+
 function adminModels(A) {
   const box = el("div");
   let learnVia = localStorage.getItem("learnVia") || "";
   if (!A.blasters.some(b => b.id === learnVia)) learnVia = (A.blasters.find(b => b.online) || {}).id || "";
   const name = el("input", { type: "text", placeholder: "z. B. Epson EB-W49", "aria-label": "Name des neuen Gerätemodells" });
-  const add = () => name.value.trim() && act(() => api("admin/models", "POST", { name: name.value.trim(), buttons: ["Ein/Aus", "Quelle", "Freeze", "Lauter", "Leiser", "Stumm"] }), "Gerätemodell angelegt");
+  const tpl = el("select", { "aria-label": "Vorlage für das Gerätemodell" });
+  tpl.append(el("option", { value: "" }, "Ohne Vorlage – Codes anlernen oder eingeben"));
+  for (const [k, n] of Object.entries(A.templates || {})) tpl.append(el("option", { value: k }, "Vorlage: " + n + " – Codes sind gleich drin"));
+  const add = () => name.value.trim() && act(() => api("admin/models", "POST", tpl.value ? { name: name.value.trim(), template: tpl.value }
+    : { name: name.value.trim(), buttons: ["Ein/Aus", "Quelle", "Freeze", "Lauter", "Leiser", "Stumm"] }), "Gerätemodell angelegt");
   name.addEventListener("keydown", e => e.key === "Enter" && add());
   box.append(el("div", { class: "card" }, el("h2", {}, "Neues Gerätemodell"),
-    el("p", { class: "muted", style: "margin-top:0" }, "Codes gelten für alle Räume mit diesem Modell. Standard-Tasten werden gleich mit angelegt."),
-    el("div", { class: "row" }, name, el("button", { class: "btn primary", on: { click: add } }, "Anlegen")),
+    el("p", { class: "muted", style: "margin-top:0" }, "Codes gelten für alle Räume mit diesem Modell. Standard-Tasten werden gleich mit angelegt. Mit einer Vorlage braucht es weder Fernbedienung noch Anlernen."),
+    el("div", { class: "row" }, name, tpl, el("button", { class: "btn primary", on: { click: add } }, "Anlegen")),
     el("div", { class: "row", style: "margin-top:12px" }, el("span", {}, "Anlernen und Testen über:"),
       blasterSelect(A, learnVia, v => { learnVia = v; localStorage.setItem("learnVia", v); }, "Blaster zum Anlernen"))));
   for (const mo of A.models) {
@@ -205,6 +248,7 @@ function adminModels(A) {
         el("span", { class: "name" }, b.name),
         el("span", { class: "badge" + (b.learned ? " ok" : "") }, b.learned ? "angelernt" : "offen"),
         el("button", { class: "btn small primary", on: { click: () => learn(b, mo, learnVia) } }, b.learned ? "Neu anlernen" : "Anlernen"),
+        el("button", { class: "btn small", on: { click: () => codeDialog(b, mo) } }, "Code eingeben"),
         b.learned ? el("button", { class: "btn small", on: { click: () => learnVia ? act(() => api("admin/test", "POST", { button: b.id, blaster: learnVia }), "„" + b.name + "“ über " + learnVia + " gesendet") : status("Erst einen Blaster wählen", true) } }, "Testen") : null,
         el("button", { class: "btn small", "aria-label": b.name + " nach oben", on: { click: () => act(() => api("admin/buttons/" + b.id, "PATCH", { move: -1 })) } }, "↑"),
         el("button", { class: "btn small", "aria-label": b.name + " nach unten", on: { click: () => act(() => api("admin/buttons/" + b.id, "PATCH", { move: 1 })) } }, "↓"),
