@@ -53,6 +53,23 @@ def read_packets(port, timeout):
     return
 
 
+def show_ip(port, timeout=20):
+    """Firmware 7 schreibt nach dem Verbinden „IP-Adresse: …“ ins Log – die Zeile heraussuchen."""
+    import re
+    print("Warte auf die IP-Adresse aus dem Log …")
+    buf, end = b"", time.time() + timeout
+    while time.time() < end:
+        buf += port.read(256)
+        m = re.search(rb"IP-Adresse: ([0-9.]+)", buf)
+        if m:
+            ip = m.group(1).decode()
+            print(f"IP-Adresse: {ip}   →  http://{ip}/")
+            return
+        buf = buf[-200:]
+    print("Keine IP im Log gesehen – Port neu öffnen startet den Blaster neu und zeigt sie:")
+    print(f"  python3 -m serial.tools.miniterm {port.port} 115200   (beenden mit Strg+])")
+
+
 def main():
     args = sys.argv[1:]
     ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
@@ -93,6 +110,7 @@ def main():
         if t == 0x04:
             url = d[3:3 + d[2]].decode(errors="replace") if len(d) > 2 and d[2] else ""
             print("Fertig – verbunden." + (f"  Seite des Blasters: {url}" if url else ""))
+            show_ip(port)
             return
     sys.exit("Keine Bestätigung innerhalb von 40 s – SSID/Passwort prüfen, ist das WLAN in Reichweite (2,4 GHz)?")
 
